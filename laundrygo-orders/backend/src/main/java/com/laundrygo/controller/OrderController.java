@@ -1,6 +1,7 @@
 package com.laundrygo.controller;
 
 import com.laundrygo.dto.CreateOrderRequest;
+import com.laundrygo.dto.RescheduleOrderRequest;
 import com.laundrygo.model.LaundryOrder;
 import com.laundrygo.service.OrderService;
 import java.util.List;
@@ -32,8 +33,21 @@ public class OrderController {
     return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("order", created));
   }
 
+  @GetMapping("/{id}")
+  public Map<String, Object> getOrderDetail(@PathVariable Long id) {
+    return orderService.getOrderDetail(id);
+  }
+
   @PostMapping("/{id}/ready")
   public Map<String, LaundryOrder> markReady(@PathVariable Long id) {
     return Map.of("order", orderService.markReady(id));
+  }
+
+  @PostMapping("/{id}/reschedule")
+  public Map<String, Object> rescheduleOrder(
+      @PathVariable Long id,
+      @RequestBody(required = false) RescheduleOrderRequest request) {
+    String newWashDate = request != null ? request.getNewWashDate() : null;
+    return orderService.rescheduleOrder(id, newWashDate);
   }
 }

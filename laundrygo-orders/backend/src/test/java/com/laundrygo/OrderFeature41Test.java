@@ -18,6 +18,7 @@ import com.laundrygo.model.ServiceCode;
 import com.laundrygo.model.ServiceType;
 import com.laundrygo.repository.CustomerRepository;
 import com.laundrygo.repository.LaundryOrderRepository;
+import com.laundrygo.repository.RescheduleLogRepository;
 import com.laundrygo.repository.ServiceTypeRepository;
 import com.laundrygo.service.OrderService;
 import java.time.LocalDate;
@@ -39,13 +40,15 @@ class OrderFeature41Test {
   @Mock private LaundryOrderRepository orderRepository;
   @Mock private CustomerRepository customerRepository;
   @Mock private ServiceTypeRepository serviceTypeRepository;
+  @Mock private RescheduleLogRepository rescheduleLogRepository;
 
   private OrderService orderService;
   private MockMvc mockMvc;
 
   @BeforeEach
   void setUp() {
-    orderService = new OrderService(orderRepository, customerRepository, serviceTypeRepository, "2026-12-22");
+    orderService = new OrderService(
+        orderRepository, customerRepository, serviceTypeRepository, rescheduleLogRepository, "2026-12-22");
     OrderController controller = new OrderController(orderService);
     mockMvc = MockMvcBuilders.standaloneSetup(controller)
         .setControllerAdvice(new GlobalExceptionHandler())
