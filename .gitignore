@@ -1,0 +1,12 @@
+# Root ignore rules (complements laundrygo-orders/.gitignore)
+*.pdf
+.env
+**/.env
+**/build/
+**/.gradle/
+**/bin/
+**/node_modules/
+**/dist/
+*.log
+.idea/
+*.iml
