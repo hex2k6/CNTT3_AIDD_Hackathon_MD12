@@ -49,6 +49,16 @@ public class LaundryOrder {
   @Column(name = "picked_up_date")
   private LocalDate pickedUpDate;
 
+  @Enumerated(EnumType.STRING)
+  @Column(name = "payment_method", length = 20, nullable = true)
+  private PaymentMethod paymentMethod;
+
+  @Column(name = "lost_weight_kg", nullable = true)
+  private Integer lostWeightKg;
+
+  @Column(name = "compensation_amount", nullable = true)
+  private Integer compensationAmount;
+
 
   public Long getId() { return id; }
   public void setId(Long id) { this.id = id; }
@@ -88,4 +98,13 @@ public class LaundryOrder {
 
   public LocalDate getPickedUpDate() { return pickedUpDate; }
   public void setPickedUpDate(LocalDate pickedUpDate) { this.pickedUpDate = pickedUpDate; }
+
+  public PaymentMethod getPaymentMethod() { return paymentMethod; }
+  public void setPaymentMethod(PaymentMethod paymentMethod) { this.paymentMethod = paymentMethod; }
+
+  public Integer getLostWeightKg() { return lostWeightKg; }
+  public void setLostWeightKg(Integer lostWeightKg) { this.lostWeightKg = lostWeightKg; }
+
+  public Integer getCompensationAmount() { return compensationAmount; }
+  public void setCompensationAmount(Integer compensationAmount) { this.compensationAmount = compensationAmount; }
 }
