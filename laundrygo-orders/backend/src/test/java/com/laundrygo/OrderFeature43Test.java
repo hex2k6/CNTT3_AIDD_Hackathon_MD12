@@ -2,6 +2,8 @@ package com.laundrygo;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -232,11 +234,58 @@ class OrderFeature43Test {
     mockMvc.perform(post("/api/orders/40/pickup").contentType(MediaType.APPLICATION_JSON).content("{\"paymentMethod\":\"CASH\",\"lostWeightKg\":-1}"))
         .andExpect(status().isBadRequest());
 
-    // After PICKED_UP, markReady and reschedule both return 409
+    // Fractional float, string integer, and non-numeric lostWeightKg or weightKg -> 400 without mutating DB
+    LaundryOrder sixKgReady = readyOrder(41L, lan, washFold, 6, 120000, LocalDate.of(2026, 12, 22));
+    lenient().when(orderRepository.findById(41L)).thenReturn(Optional.of(sixKgReady));
+    mockMvc.perform(post("/api/orders/41/pickup").contentType(MediaType.APPLICATION_JSON).content("{\"paymentMethod\":\"CARD\",\"lostWeightKg\":1.5}"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.error").isNotEmpty());
+    mockMvc.perform(post("/api/orders/41/pickup").contentType(MediaType.APPLICATION_JSON).content("{\"paymentMethod\":\"CARD\",\"lostWeightKg\":\"1\"}"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.error").isNotEmpty());
+    mockMvc.perform(post("/api/orders/41/pickup").contentType(MediaType.APPLICATION_JSON).content("{\"paymentMethod\":\"CARD\",\"lostWeightKg\":\"abc\"}"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.error").isNotEmpty());
+    mockMvc.perform(post("/api/orders").contentType(MediaType.APPLICATION_JSON)
+            .content("{\"customerId\":1,\"serviceType\":\"WASH_FOLD\",\"weightKg\":2.5,\"washDate\":\"2026-12-28\"}"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.error").isNotEmpty());
+    verify(orderRepository, never()).save(any(LaundryOrder.class));
+    verify(customerRepository, never()).save(any(Customer.class));
+    assertThat(sixKgReady.getStatus()).isEqualTo(OrderStatus.READY);
+    assertThat(lan.getPoints()).isEqualTo(40);
+
+    // After PICKED_UP, pickup, markReady and reschedule all return 409
+    mockMvc.perform(post("/api/orders/17/pickup").contentType(MediaType.APPLICATION_JSON).content("{\"paymentMethod\":\"CASH\"}"))
+        .andExpect(status().isConflict());
     mockMvc.perform(post("/api/orders/17/ready"))
         .andExpect(status().isConflict());
     mockMvc.perform(post("/api/orders/17/reschedule").contentType(MediaType.APPLICATION_JSON).content("{\"newWashDate\":\"2026-12-25\"}"))
         .andExpect(status().isConflict());
+  }
+
+  @Test
+  void pickupOrder_worksWithCustomDynamicTodayAndPricePerKg() {
+    OrderService customService = new OrderService(
+        orderRepository, customerRepository, serviceTypeRepository, rescheduleLogRepository, "2027-08-15");
+    Customer customCustomer = customer(9L, "Custom User", 5);
+    ServiceType customServiceType = service(9L, ServiceCode.DRY_CLEAN, 37000);
+    LaundryOrder customReady = readyOrder(90L, customCustomer, customServiceType, 4, 148000, LocalDate.of(2027, 8, 12));
+    when(orderRepository.findById(90L)).thenReturn(Optional.of(customReady));
+    when(orderRepository.save(any(LaundryOrder.class))).thenAnswer(inv -> inv.getArgument(0));
+    when(customerRepository.save(any(Customer.class))).thenAnswer(inv -> inv.getArgument(0));
+
+    com.laundrygo.dto.PickupOrderRequest req = new com.laundrygo.dto.PickupOrderRequest();
+    req.setPaymentMethod("CARD");
+    req.setLostWeightKg(1);
+    LaundryOrder picked = customService.pickupOrder(90L, req);
+
+    assertThat(picked.getCompensationAmount()).isEqualTo(37000);
+    assertThat(picked.getWashFee()).isEqualTo(111000);
+    assertThat(picked.getStorageFee()).isZero();
+    assertThat(picked.getPointsEarned()).isEqualTo(14);
+    assertThat(picked.getPickedUpDate()).isEqualTo(LocalDate.of(2027, 8, 15));
+    assertThat(customCustomer.getPoints()).isEqualTo(19);
   }
 
   @Test
@@ -282,6 +331,11 @@ class OrderFeature43Test {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.customers.length()").value(1))
         .andExpect(jsonPath("$.customers[0].customerId").value(5));
+
+    // Valid range with no matching PICKED_UP orders -> empty list []
+    mockMvc.perform(get("/api/reports/customers").param("from", "2026-11-01").param("to", "2026-11-30"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.customers.length()").value(0));
 
     // Invalid params -> 400
     mockMvc.perform(get("/api/reports/customers").param("from", "2026-12-10"))

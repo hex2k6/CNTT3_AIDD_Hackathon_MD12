@@ -1,7 +1,11 @@
 package com.laundrygo.dto;
 
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+
 public class PickupOrderRequest {
   private String paymentMethod;
+
+  @JsonDeserialize(using = StrictIntegerDeserializer.class)
   private Integer lostWeightKg;
 
   public String getPaymentMethod() { return paymentMethod; }

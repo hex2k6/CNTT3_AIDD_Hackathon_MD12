@@ -1,8 +1,12 @@
 package com.laundrygo.dto;
 
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+
 public class CreateOrderRequest {
   private Long customerId;
   private String serviceType;
+
+  @JsonDeserialize(using = StrictIntegerDeserializer.class)
   private Integer weightKg;
   private String washDate;
 

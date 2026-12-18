@@ -238,9 +238,24 @@ class OrderFeature42Test {
     Map<String, Object> result = customService.rescheduleOrder(50L, "2027-05-15");
     assertThat(result.get("fee")).isEqualTo(24000);
 
+    // Custom dailyCapacityKg=15 rejects 6 + 10 = 16 > 15 with 409 (proving 30 from init.sql is not hardcoded)
+    LaundryOrder existing6Kg = sampleOrder(51L, customType, 6, LocalDate.of(2027, 5, 16), OrderStatus.RECEIVED, 0, 0);
+    LaundryOrder another10Kg = sampleOrder(52L, customType, 10, LocalDate.of(2027, 5, 12), OrderStatus.RECEIVED, 0, 0);
+    when(orderRepository.findById(52L)).thenReturn(Optional.of(another10Kg));
+    when(orderRepository.findByServiceTypeIdAndWashDateAndStatusNot(9L, LocalDate.of(2027, 5, 16), OrderStatus.CANCELLED))
+        .thenReturn(List.of(existing6Kg));
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> customService.rescheduleOrder(52L, "2027-05-16"))
+        .isInstanceOf(com.laundrygo.exception.ApiException.class)
+        .extracting("status")
+        .isEqualTo(org.springframework.http.HttpStatus.CONFLICT);
+
     mockMvc.perform(get("/api/orders/50"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.order.id").value(50))
         .andExpect(jsonPath("$.history[0].rescheduledDate").value("2027-05-10"));
+
+    mockMvc.perform(get("/api/orders/abc"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.error").isNotEmpty());
   }
 }

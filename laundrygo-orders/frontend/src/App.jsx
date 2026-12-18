@@ -175,8 +175,16 @@ export default function App() {
     if (!activePanel?.order) return;
     try {
       const payload = { paymentMethod: pickupForm.paymentMethod };
-      if (pickupForm.lostWeightKg !== "" && Number(pickupForm.lostWeightKg) !== 0) {
-        payload.lostWeightKg = Number(pickupForm.lostWeightKg);
+      const rawLost = String(pickupForm.lostWeightKg ?? "").trim();
+      if (rawLost !== "") {
+        if (!/^-?\d+$/.test(rawLost)) {
+          setBanner({ type: "err", text: "Số kg thất lạc phải là số nguyên" });
+          return;
+        }
+        const parsedLost = Number(rawLost);
+        if (parsedLost !== 0) {
+          payload.lostWeightKg = parsedLost;
+        }
       }
       const data = await pickupOrder(activePanel.order.id, payload);
       const updated = data.order;
@@ -393,6 +401,7 @@ export default function App() {
                 <input
                   type="number"
                   min="0"
+                  step="1"
                   placeholder="0 (đủ đồ)"
                   value={pickupForm.lostWeightKg}
                   onChange={(e) => setPickupForm({ ...pickupForm, lostWeightKg: e.target.value })}
