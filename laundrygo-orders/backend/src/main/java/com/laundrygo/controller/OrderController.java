@@ -21,13 +21,19 @@ public class OrderController {
   @GetMapping
   public Map<String, List<LaundryOrder>> listOrders(
       @RequestParam(required = false) String status,
+      @RequestParam(required = false) String serviceType,
       @RequestParam(required = false) String washDate) {
-    return Map.of("orders", orderService.listOrders(status, washDate));
+    return Map.of("orders", orderService.listOrders(status, serviceType, washDate));
   }
 
   @PostMapping
   public ResponseEntity<Map<String, LaundryOrder>> createOrder(@RequestBody CreateOrderRequest request) {
     LaundryOrder created = orderService.createOrder(request);
     return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("order", created));
+  }
+
+  @PostMapping("/{id}/ready")
+  public Map<String, LaundryOrder> markReady(@PathVariable Long id) {
+    return Map.of("order", orderService.markReady(id));
   }
 }
