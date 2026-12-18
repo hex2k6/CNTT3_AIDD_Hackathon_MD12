@@ -1,0 +1,313 @@
+diff --git a/backend/src/main/java/com/laundrygo/controller/OrderController.java b/backend/src/main/java/com/laundrygo/controller/OrderController.java
+index 78cd955..3a7f51f 100644
+--- a/backend/src/main/java/com/laundrygo/controller/OrderController.java
++++ b/backend/src/main/java/com/laundrygo/controller/OrderController.java
+@@ -1,6 +1,7 @@
+ package com.laundrygo.controller;
+ 
+ import com.laundrygo.dto.CreateOrderRequest;
++import com.laundrygo.dto.RescheduleOrderRequest;
+ import com.laundrygo.model.LaundryOrder;
+ import com.laundrygo.service.OrderService;
+ import java.util.List;
+@@ -21,8 +22,14 @@ public class OrderController {
+   @GetMapping
+   public Map<String, List<LaundryOrder>> listOrders(
+       @RequestParam(required = false) String status,
++      @RequestParam(required = false) String serviceType,
+       @RequestParam(required = false) String washDate) {
+-    return Map.of("orders", orderService.listOrders(status, washDate));
++    return Map.of("orders", orderService.listOrders(status, serviceType, washDate));
++  }
++
++  @GetMapping("/{id}")
++  public Map<String, Object> getOrderDetail(@PathVariable Long id) {
++    return orderService.getOrderDetail(id);
+   }
+ 
+   @PostMapping
+@@ -30,4 +37,17 @@ public class OrderController {
+     LaundryOrder created = orderService.createOrder(request);
+     return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("order", created));
+   }
++
++  @PostMapping("/{id}/ready")
++  public Map<String, LaundryOrder> markReady(@PathVariable Long id) {
++    return Map.of("order", orderService.markReady(id));
++  }
++
++  @PostMapping("/{id}/reschedule")
++  public Map<String, Object> rescheduleOrder(
++      @PathVariable Long id,
++      @RequestBody(required = false) RescheduleOrderRequest request) {
++    String newWashDate = request != null ? request.getNewWashDate() : null;
++    return orderService.rescheduleOrder(id, newWashDate);
++  }
+ }
+diff --git a/backend/src/main/java/com/laundrygo/dto/RescheduleOrderRequest.java b/backend/src/main/java/com/laundrygo/dto/RescheduleOrderRequest.java
+new file mode 100644
+index 0000000..646d573
+--- /dev/null
++++ b/backend/src/main/java/com/laundrygo/dto/RescheduleOrderRequest.java
+@@ -0,0 +1,8 @@
++package com.laundrygo.dto;
++
++public class RescheduleOrderRequest {
++  private String newWashDate;
++
++  public String getNewWashDate() { return newWashDate; }
++  public void setNewWashDate(String newWashDate) { this.newWashDate = newWashDate; }
++}
+diff --git a/backend/src/main/java/com/laundrygo/model/RescheduleLog.java b/backend/src/main/java/com/laundrygo/model/RescheduleLog.java
+new file mode 100644
+index 0000000..8d58c56
+--- /dev/null
++++ b/backend/src/main/java/com/laundrygo/model/RescheduleLog.java
+@@ -0,0 +1,51 @@
++package com.laundrygo.model;
++
++import jakarta.persistence.*;
++import java.time.LocalDate;
++
++@Entity
++@Table(name = "reschedule_logs")
++public class RescheduleLog {
++  @Id
++  @GeneratedValue(strategy = GenerationType.IDENTITY)
++  private Long id;
++
++  @Column(name = "order_id", nullable = false)
++  private Long orderId;
++
++  @Column(name = "old_wash_date", nullable = false)
++  private LocalDate oldWashDate;
++
++  @Column(name = "new_wash_date", nullable = false)
++  private LocalDate newWashDate;
++
++  @Column(name = "moved_days", nullable = false)
++  private int movedDays;
++
++  @Column(nullable = false)
++  private int fee;
++
++  @Column(name = "created_at", nullable = false)
++  private LocalDate createdAt;
++
++  public Long getId() { return id; }
++  public void setId(Long id) { this.id = id; }
++
++  public Long getOrderId() { return orderId; }
++  public void setOrderId(Long orderId) { this.orderId = orderId; }
++
++  public LocalDate getOldWashDate() { return oldWashDate; }
++  public void setOldWashDate(LocalDate oldWashDate) { this.oldWashDate = oldWashDate; }
++
++  public LocalDate getNewWashDate() { return newWashDate; }
++  public void setNewWashDate(LocalDate newWashDate) { this.newWashDate = newWashDate; }
++
++  public int getMovedDays() { return movedDays; }
++  public void setMovedDays(int movedDays) { this.movedDays = movedDays; }
++
++  public int getFee() { return fee; }
++  public void setFee(int fee) { this.fee = fee; }
++
++  public LocalDate getCreatedAt() { return createdAt; }
++  public void setCreatedAt(LocalDate createdAt) { this.createdAt = createdAt; }
++}
+diff --git a/backend/src/main/java/com/laundrygo/repository/RescheduleLogRepository.java b/backend/src/main/java/com/laundrygo/repository/RescheduleLogRepository.java
+new file mode 100644
+index 0000000..519d31d
+--- /dev/null
++++ b/backend/src/main/java/com/laundrygo/repository/RescheduleLogRepository.java
+@@ -0,0 +1,9 @@
++package com.laundrygo.repository;
++
++import com.laundrygo.model.RescheduleLog;
++import java.util.List;
++import org.springframework.data.jpa.repository.JpaRepository;
++
++public interface RescheduleLogRepository extends JpaRepository<RescheduleLog, Long> {
++  List<RescheduleLog> findByOrderIdOrderByIdAsc(Long orderId);
++}
+diff --git a/backend/src/main/java/com/laundrygo/service/OrderService.java b/backend/src/main/java/com/laundrygo/service/OrderService.java
+index 09bcf06..a0c2d62 100644
+--- a/backend/src/main/java/com/laundrygo/service/OrderService.java
++++ b/backend/src/main/java/com/laundrygo/service/OrderService.java
+@@ -5,36 +5,50 @@ import com.laundrygo.exception.ApiException;
+ import com.laundrygo.model.Customer;
+ import com.laundrygo.model.LaundryOrder;
+ import com.laundrygo.model.OrderStatus;
++import com.laundrygo.model.RescheduleLog;
+ import com.laundrygo.model.ServiceCode;
+ import com.laundrygo.model.ServiceType;
+ import com.laundrygo.repository.CustomerRepository;
+ import com.laundrygo.repository.LaundryOrderRepository;
++import com.laundrygo.repository.RescheduleLogRepository;
+ import com.laundrygo.repository.ServiceTypeRepository;
+ import java.time.LocalDate;
+ import java.time.format.DateTimeParseException;
++import java.time.temporal.ChronoUnit;
+ import java.util.List;
++import java.util.Map;
+ import org.springframework.beans.factory.annotation.Value;
+ import org.springframework.http.HttpStatus;
+ import org.springframework.stereotype.Service;
++import org.springframework.transaction.annotation.Transactional;
+ 
+ @Service
+ public class OrderService {
+   public static final int MIN_WEIGHT_KG = 1;
+   public static final int MAX_WEIGHT_KG = 20;
++  public static final int MAX_RESCHEDULE_COUNT = 2;
++  public static final int MAX_MOVED_DAYS = 5;
++  public static final int LOW_FEE_DAYS = 1;
++  public static final int LOW_DAILY_HOLDING_FEE = 6000;
++  public static final int HIGH_DAILY_HOLDING_FEE = 9000;
++  public static final int FREE_PICKUP_DAYS = 2;
+ 
+   private final LaundryOrderRepository orderRepository;
+   private final CustomerRepository customerRepository;
+   private final ServiceTypeRepository serviceTypeRepository;
++  private final RescheduleLogRepository rescheduleLogRepository;
+   private final String configuredToday;
+ 
+   public OrderService(
+       LaundryOrderRepository orderRepository,
+       CustomerRepository customerRepository,
+       ServiceTypeRepository serviceTypeRepository,
++      RescheduleLogRepository rescheduleLogRepository,
+       @Value("${laundrygo.today:2026-12-22}") String configuredToday) {
+     this.orderRepository = orderRepository;
+     this.customerRepository = customerRepository;
+     this.serviceTypeRepository = serviceTypeRepository;
++    this.rescheduleLogRepository = rescheduleLogRepository;
+     this.configuredToday = configuredToday;
+   }
+ 
+@@ -61,19 +75,55 @@ public class OrderService {
+     return customerRepository.findAllByOrderByIdAsc();
+   }
+ 
+-  public List<LaundryOrder> listOrders(String statusFilter, String washDateFilter) {
+-    List<LaundryOrder> orders = orderRepository.findAllByOrderByIdAsc();
++  public List<LaundryOrder> listOrders(String statusFilter, String serviceTypeFilter, String washDateFilter) {
++    OrderStatus status = null;
+     if (statusFilter != null && !statusFilter.isEmpty()) {
+-      final OrderStatus targetStatus = OrderStatus.valueOf(statusFilter);
+-      orders = orders.stream().filter(o -> o.getStatus() == targetStatus).toList();
++      try {
++        status = OrderStatus.valueOf(statusFilter);
++      } catch (IllegalArgumentException ex) {
++        throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid status filter");
++      }
+     }
++    ServiceCode serviceCode = null;
++    if (serviceTypeFilter != null && !serviceTypeFilter.isEmpty()) {
++      try {
++        serviceCode = ServiceCode.valueOf(serviceTypeFilter);
++      } catch (IllegalArgumentException ex) {
++        throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid serviceType filter");
++      }
++    }
++    LocalDate washDate = null;
+     if (washDateFilter != null && !washDateFilter.isEmpty()) {
+-      final LocalDate targetDate = LocalDate.parse(washDateFilter);
++      washDate = parseStrictDate(washDateFilter, "washDate");
++    }
++
++    List<LaundryOrder> orders = orderRepository.findAllByOrderByIdAsc();
++    if (status != null) {
++      final OrderStatus targetStatus = status;
++      orders = orders.stream().filter(o -> o.getStatus() == targetStatus).toList();
++    }
++    if (serviceCode != null) {
++      final ServiceCode targetCode = serviceCode;
++      orders = orders.stream().filter(o -> o.getServiceType().getCode() == targetCode).toList();
++    }
++    if (washDate != null) {
++      final LocalDate targetDate = washDate;
+       orders = orders.stream().filter(o -> o.getWashDate().equals(targetDate)).toList();
+     }
+     return orders;
+   }
+ 
++  private LaundryOrder findOrder(Long orderId) {
++    return orderRepository.findById(orderId)
++        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Order not found"));
++  }
++
++  public Map<String, Object> getOrderDetail(Long orderId) {
++    LaundryOrder order = findOrder(orderId);
++    List<RescheduleLog> history = rescheduleLogRepository.findByOrderIdOrderByIdAsc(orderId);
++    return Map.of("order", order, "history", history);
++  }
++
+   /** Kilograms already booked for one service type on one wash day. CANCELLED orders do not use machines. */
+   private int bookedKg(Long serviceTypeId, LocalDate washDate, Long ignoredOrderId) {
+     return orderRepository.findByServiceTypeIdAndWashDateAndStatusNot(serviceTypeId, washDate, OrderStatus.CANCELLED)
+@@ -122,4 +172,64 @@ public class OrderService {
+     order.setStatus(OrderStatus.RECEIVED);
+     return orderRepository.save(order);
+   }
++
++  public LaundryOrder markReady(Long orderId) {
++    LaundryOrder order = findOrder(orderId);
++    if (order.getStatus() != OrderStatus.RECEIVED) {
++      throw new ApiException(HttpStatus.CONFLICT, "Only RECEIVED orders can be marked ready");
++    }
++    LocalDate today = getToday();
++    long daysUntilWash = ChronoUnit.DAYS.between(order.getWashDate(), today);
++    if (daysUntilWash > 0) {
++      throw new ApiException(HttpStatus.CONFLICT, "Order cannot be marked ready before its wash date");
++    }
++    order.setStatus(OrderStatus.READY);
++    order.setPickupDeadline(today.plusDays(FREE_PICKUP_DAYS));
++    return orderRepository.save(order);
++  }
++
++  @Transactional
++  public Map<String, Object> rescheduleOrder(Long orderId, String rawNewWashDate) {
++    LocalDate newWashDate = parseStrictDate(rawNewWashDate, "newWashDate");
++    LaundryOrder order = findOrder(orderId);
++    LocalDate oldWashDate = order.getWashDate();
++    if (!newWashDate.isAfter(oldWashDate)) {
++      throw new ApiException(HttpStatus.BAD_REQUEST, "newWashDate must be after the current washDate");
++    }
++    int movedDays = (int) ChronoUnit.DAYS.between(oldWashDate, newWashDate);
++    if (movedDays > MAX_MOVED_DAYS) {
++      throw new ApiException(HttpStatus.BAD_REQUEST, "One reschedule moves the wash date by at most 5 days");
++    }
++    LocalDate today = getToday();
++    if (!oldWashDate.isAfter(today)) {
++      throw new ApiException(HttpStatus.CONFLICT, "The wash date is today or has passed; it cannot be moved");
++    }
++    if (order.getRescheduleCount() >= MAX_RESCHEDULE_COUNT) {
++      throw new ApiException(HttpStatus.CONFLICT, "Maximum reschedule limit (2) reached");
++    }
++    if (exceedsCapacity(order.getServiceType(), newWashDate, order.getWeightKg(), order.getId())) {
++      throw new ApiException(HttpStatus.CONFLICT, "Daily machine capacity of this service is full on the new day");
++    }
++
++    int fee = LOW_DAILY_HOLDING_FEE * movedDays;
++    if (movedDays > LOW_FEE_DAYS) {
++      fee += HIGH_DAILY_HOLDING_FEE * (movedDays - LOW_FEE_DAYS);
++    }
++    order.setWashDate(newWashDate);
++    order.setRescheduleCount(order.getRescheduleCount() + 1);
++    order.setRescheduleFee(order.getRescheduleFee() + fee);
++    LaundryOrder saved = orderRepository.save(order);
++
++    RescheduleLog log = new RescheduleLog();
++    log.setOrderId(orderId);
++    log.setOldWashDate(oldWashDate);
++    log.setNewWashDate(newWashDate);
++    log.setMovedDays(movedDays);
++    log.setFee(fee);
++    log.setCreatedAt(today);
++    rescheduleLogRepository.save(log);
++
++    List<RescheduleLog> history = rescheduleLogRepository.findByOrderIdOrderByIdAsc(orderId);
++    return Map.of("order", saved, "fee", fee, "history", history);
++  }
+ }
